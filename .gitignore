@@ -1,0 +1,22 @@
+# Abaikan folder cache Python
+__pycache__/
+*.py[cod]
+
+# Abaikan environment variables (PENTING untuk keamanan password)
+.env
+
+# Abaikan folder virtual environment (jika ada)
+venv/
+env/
+
+# Abaikan database lokal Docker (agar tidak upload file bergiga-giga)
+mysql_data/
+*.db
+*.sqlite3
+
+# Abaikan file sistem
+.DS_Store
+Thumbs.db
+
+# Abaikan folder IDE (VS Code)
+.vscode/
