@@ -9,11 +9,6 @@ __pycache__/
 venv/
 env/
 
-# Abaikan database lokal Docker (agar tidak upload file bergiga-giga)
-mysql_data/
-*.db
-*.sqlite3
-
 # Abaikan file sistem
 .DS_Store
 Thumbs.db

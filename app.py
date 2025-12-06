@@ -10,145 +10,149 @@ from flask import Flask, render_template, jsonify, request
 import pickle
 import pandas as pd
 import numpy as np
-# import requests
-# from flask_apscheduler import APScheduler
-# import atexit
 
 app = Flask(__name__)
 
-# --- 0. LOAD MODEL AI (SVM) ---
+# --- 1. LOAD MODEL AI (.pkl) ---
 try:
     with open('svm_barley_model.pkl', 'rb') as f:
         artifact = pickle.load(f)
-    model = artifact['model']
-    label_encoder = artifact['label_encoder']
-    print("Model AI Berhasil Dimuat!")
-except FileNotFoundError:
-    model = None
-    print("PERINGATAN: File 'svm_barley_model.pkl' tidak ditemukan. Fitur AI dimatikan.")
+    
+    # Menangani jika pickle menyimpan dict atau langsung model
+    if isinstance(artifact, dict):
+        model = artifact.get('model')
+        label_encoder = artifact.get('label_encoder')
+    else:
+        model = artifact
+        label_encoder = None
+        
+    print("✅ Model PKL Berhasil Dimuat!")
 except Exception as e:
     model = None
-    print(f"Error memuat model: {e}")
+    label_encoder = None
+    print(f"❌ ERROR FATAL: Gagal memuat file .pkl: {e}")
 
-# --- 1. KONEKSI DATABASE ---
+# --- 2. KONEKSI DATABASE ---
 def get_db_connection():
     try:
         db = connector.connect(
-            host='db',
+            host='db',          # Ganti 'localhost' jika tidak pakai Docker
             user='root',
-            password='14smartfarming14',
+            password='14smartfarming14', # Sesuaikan password database Anda
             database='smart_farming_db'
         )
         return db
     except Error as e:
-        print(f"Error menghubungkan ke database: {e}")
+        print(f"Error Database: {e}")
         return None
 
-# --- FUNGSI MAPPING DATA (SESUAIKAN DENGAN JSON DARI API SENSOR) ---
-# def map_api_to_db(json_data):
-#     """
-#     Fungsi ini menerjemahkan JSON dari API luar ke format Database kita.
-#     Contoh JSON dari API: {'battery': 12, 'ph_val': 7.0, 'temperature': 25}
-#     """
-#     return {
-#         'bat_v': json_data.get('battery', 0),       # Ambil 'battery', jika tidak ada default 0
-#         'ph_water': json_data.get('ph_val', 0),
-#         'ec_tds': json_data.get('ec', 0),
-#         'temp_water': json_data.get('water_temp', 0),
-#         'do': json_data.get('dissolved_oxygen', 0),
-#         'temp_udara': json_data.get('air_temp', 0),
-#         'humid': json_data.get('humidity', 0),
-#         'light': json_data.get('lux', 0),
-#         'co2_level': json_data.get('co2', 0)
-#     }
+# --- 3. LOGIKA INTELLIGENCE (AI + RULES) ---
+def analyze_sensor_condition(data):
+    """
+    Fungsi ini menggunakan Model PKL untuk prediksi, 
+    dan Rule-Based untuk diagnosa pesan detail.
+    """
+    # A. Cek Baterai (Hard Rule)
+    bat_v = float(data['bat_v']) if data['bat_v'] is not None else 0
+    if bat_v <= 0:
+        return 'dead', 'MATI', "Baterai Habis. Sensor Mati Total."
 
-# --- FUNGSI UTAMA PENGAMBILAN DATA (VERSI DATABASE) ---
-# def fetch_external_sensor_data():
-#     print("--- MULAI MENGAMBIL DATA DARI API SENSOR (VIA DB) ---")
-#     db = get_db_connection()
-#     if not db: return
+    # B. Persiapan Data
+    ph = float(data['ph_water']) if data['ph_water'] else 0
+    n = float(data['nitrogen']) if data['nitrogen'] else 0
+    p = float(data['phosphorus']) if data['phosphorus'] else 0
+    k = float(data['potassium_mg']) if data['potassium_mg'] else 0
+    temp = float(data['temp_water']) if data['temp_water'] else 0
+    humid = float(data['humidity']) if data['humidity'] else 0
+    cond = float(data['conductivity']) if data['conductivity'] else 0
+    fert = float(data['fertility_mg']) if data['fertility_mg'] else 0
 
-#     try:
-#         cur = db.cursor(dictionary=True) # Pakai dictionary cursor agar bisa panggil row['api_url']
-        
-#         # 1. Ambil semua sensor yang punya API URL
-#         cur.execute("SELECT id, api_url FROM sensor WHERE api_url IS NOT NULL AND api_url != ''")
-#         sensors = cur.fetchall()
-        
-#         for sensor in sensors:
-#             sensor_id = sensor['id']
-#             api_url = sensor['api_url']
+    # C. Prediksi AI
+    if model:
+        try:
+            # Pastikan urutan fitur SAMA PERSIS dengan saat training di Jupyter Notebook
+            # Urutan di Notebook: pH, N, P, K, Temp, Humid, Cond, Fert
+            feature_dict = {
+                'pH Air': [ph],          # Pastikan nama ini sama dengan di notebook
+                'Nitrogen': [n],
+                'Phosphorus': [p],
+                'Kalium': [k],
+                'Suhu Udara (°C)': [temp],
+                'Kelembapan (%)': [humid],
+                'Conductivity': [cond],
+                'Fertility': [fert]
+            }
             
-#             try:
-#                 # 2. Request ke API Sensor
-#                 # response = requests.get(api_url, timeout=10) # Uncomment ini nanti
+            # Jika menggunakan Pipeline (Scaler + Model) dari training yang baru:
+            input_df = pd.DataFrame(feature_dict)
+            pred_idx = model.predict(input_df)
+            
+            # Decode Label
+            # Jika training baru sudah menyimpan label_encoder, pakai itu.
+            # Jika belum/masih angka, kita mapping manual biar aman.
+            raw_label = pred_idx[0]
+            
+            if label_encoder:
+                kondisi_ai = str(label_encoder.inverse_transform([raw_label])[0])
+            else:
+                # Fallback manual jika label encoder tidak terbaca
+                label_map = {0: "Critical", 1: "Optimal", 2: "Warning"}
+                kondisi_ai = label_map.get(raw_label, str(raw_label))
                 
-#                 # Simulasi jika request sukses (HAPUS BLOK IF INI SAAT SUDAH ADA SENSOR ASLI)
-#                 # if True: 
-#                 #     # Data palsu hanya contoh struktur
-#                 #     raw_data = {'battery': 12.5, 'ph_val': 7.0, 'ec': 1200, 'water_temp': 25, 
-#                 #                 'dissolved_oxygen': 6.5, 'air_temp': 28, 'humidity': 60, 
-#                 #                 'lux': 1000, 'co2': 400} 
-#                 #     status_code = 200
-                
-#                 # BLOK ASLI (Uncomment nanti):
-#                 # if response.status_code == 200:
-#                 #     raw_data = response.json()
-#                 #     clean_data = map_api_to_db(raw_data) # Pastikan fungsi map_api_to_db sudah ada
-                
-#                 #     # 3. Masukkan ke Database (sensor_log)
-#                 #     query = """
-#                 #         INSERT INTO sensor_log 
-#                 #         (sensor_id, bat_v, ph_water, ec_tds, temp_water, do, temp_udara, humid, light, co2_level, recorded_at)
-#                 #         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
-#                 #     """
-#                 #     val = (
-#                 #         sensor_id, 
-#                 #         clean_data['bat_v'], clean_data['ph_water'], clean_data['ec_tds'], 
-#                 #         clean_data['temp_water'], clean_data['do'], clean_data['temp_udara'], 
-#                 #         clean_data['humid'], clean_data['light'], clean_data['co2_level']
-#                 #     )
-#                 #     cur.execute(query, val)
-#                 #     
-#                 #     # 4. Update Status Sensor jadi 'active' & update Last Active
-#                 #     cur.execute("UPDATE sensor SET status='active', last_active=NOW() WHERE id=%s", (sensor_id,))
-#                 #     print(f"Sukses ambil data Sensor ID {sensor_id}")
-#                 #     db.commit() # Commit per sensor agar kalau satu gagal, yang lain tetap masuk
-                
-#                 # else:
-#                 #     print(f"Gagal Sensor ID {sensor_id}: Status {response.status_code}")
+        except Exception as e:
+            print(f"AI Prediction Error: {e}")
+            kondisi_ai = "Error AI"
+    else:
+        kondisi_ai = "Model Missing"
 
-#             except Exception as e:
-#                 print(f"Error koneksi ke Sensor ID {sensor_id} ({api_url}): {e}")
-#                 # Opsional: Tandai sensor dead jika gagal connect
-#                 # cur.execute("UPDATE sensor SET status='dead' WHERE id=%s", (sensor_id,))
-#                 # db.commit()
-        
-#         cur.close()
-#         db.close()
-#         print("--- SELESAI PENGAMBILAN DATA ---")
+    # D. Logika Pesan Peringatan (Diagnosa Spesifik)
+    # Kita cek berdasarkan Range Optimal dari Jupyter Notebook Anda
+    
+    positif_keywords = ["Optimal", "Baik", "Subur"]
+    is_optimal = any(x in kondisi_ai for x in positif_keywords)
 
-#     except Exception as e:
-#         print(f"Database Error di Scheduler: {e}")
+    if is_optimal:
+        return 'active', kondisi_ai, "Tanaman Sehat. Nutrisi & Lingkungan Terjaga."
+    
+    else:
+        # --- DIAGNOSA PENYEBAB MASALAH ---
+        masalah = []
 
-# --- SETUP SCHEDULER (UNCOMMENT UNTUK MENGAKTIFKAN PEREKAMAN OTOMATIS) ---
-# scheduler = APScheduler()
-# scheduler.init_app(app)
-# scheduler.start()
+        # 1. Cek pH (Target: 6.0 - 7.0)
+        if ph < 6.0: masalah.append("pH Asam")
+        elif ph > 7.0: masalah.append("pH Basa")
 
-# # Atur jadwal: Jalan setiap hari jam 06:00 pagi
-# @scheduler.task('cron', id='do_daily_fetch', hour=6, minute=0)
-# def scheduled_task():
-#     with app.app_context():
-#         fetch_external_sensor_data()
+        # 2. Cek Nitrogen (Target: 100 - 150)
+        if n < 100: masalah.append("Kurang N")
+        elif n > 150: masalah.append("N Tinggi")
 
-# # Opsi Lain: Jalan setiap 1 jam
-# # @scheduler.task('interval', id='do_hourly_fetch', hours=1)
-# # def interval_task():
-# #     with app.app_context():
-# #         fetch_external_sensor_data()
+        # 3. Cek Phosphorus (Target: 30 - 50)
+        if p < 30: masalah.append("Kurang P")
+        elif p > 50: masalah.append("P Tinggi")
 
-# --- 2. FITUR OTOMATISASI STATUS ---
+        # 4. Cek Kalium (Target: 100 - 150)
+        if k < 100: masalah.append("Kurang K")
+        elif k > 150: masalah.append("K Tinggi")
+
+        # 5. Cek Suhu (Target: 16 - 23)
+        if temp < 16: masalah.append("Suhu Dingin")
+        elif temp > 23: masalah.append("Suhu Panas")
+
+        # 6. Cek Kelembapan (Target: 60 - 75)
+        if humid < 60: masalah.append("Udara Kering")
+        elif humid > 75: masalah.append("Terlalu Lembab")
+
+        # Susun Pesan
+        if not masalah:
+            # Jika AI bilang jelek tapi parameter terlihat masuk range (kasus jarang)
+            pesan_final = "Terdeteksi anomali pola data sensor."
+        else:
+            # Gabungkan list masalah, contoh: "Perbaiki: pH Asam, Kurang N, Suhu Panas"
+            pesan_final = masalah
+
+        return 'warning', kondisi_ai, pesan_final
+
+# --- 4. BACKGROUND TASK: UPDATE STATUS ---
 def update_semua_status_sensor():
     db = get_db_connection()
     if not db: return
@@ -159,84 +163,41 @@ def update_semua_status_sensor():
         sensors = cur.fetchall()
 
         for sensor in sensors:
-            cur.execute("SELECT * FROM sensor_log WHERE sensor_id = %s ORDER BY recorded_at DESC LIMIT 1", (sensor['id'],))
+            # Ambil data terakhir (sesuai struktur tabel SQL baru)
+            cur.execute("""
+                SELECT * FROM sensor_log 
+                WHERE sensor_id = %s 
+                ORDER BY recorded_at DESC LIMIT 1
+            """, (sensor['id'],))
             last_log = cur.fetchone()
 
             if last_log:
-                status_baru = 'active'
-                
-                # --- LOGIKA BATERAI HABIS (PRIORITAS UTAMA) ---
-                bat_v = float(last_log['bat_v']) if last_log['bat_v'] is not None else 0
-                
-                if bat_v <= 0:
-                    # Jika baterai 0, sensor dianggap MATI total
-                    status_baru = 'dead'
-                else:
-                    # --- LOGIKA AI (JIKA BATERAI ADA) ---
-                    if model:
-                        try:
-                            ec_val = float(last_log['ec_tds']) if last_log['ec_tds'] else 0
-                            features = pd.DataFrame([{
-                                'pH Air': float(last_log['ph_water']),
-                                'EC (mS/cm)': ec_val,
-                                'TDS (ppm)': ec_val * 500,
-                                'Suhu Air (°C)': float(last_log['temp_water']),
-                                'DO (mg/L)': float(last_log['do']),
-                                'Suhu Udara (°C)': float(last_log['temp_udara']),
-                                'Kelembapan (%)': float(last_log['humid']),
-                                'Intensitas Cahaya (Lux)': float(last_log['light']),
-                                'CO2 (ppm)': float(last_log['co2_level'])
-                            }])
-                            pred_idx = model.predict(features)
-                            kondisi_teks = str(label_encoder.inverse_transform(pred_idx)[0])
-
-                            if "Optimal" in kondisi_teks or "Baik" in kondisi_teks:
-                                status_baru = 'active'
-                            elif "Kritis" in kondisi_teks or "Ekstrem" in kondisi_teks:
-                                status_baru = 'dead'
-                            else:
-                                status_baru = 'warning'
-                        except:
-                            pass 
-
-                # UPDATE DATABASE
+                # Panggil fungsi analisis AI
+                status_baru, _, _ = analyze_sensor_condition(last_log)
                 timestamp_terbaru = last_log['recorded_at']
-                query_update = "UPDATE sensor SET status = %s, last_active = %s WHERE id = %s"
-                cur.execute(query_update, (status_baru, timestamp_terbaru, sensor['id']))
+                
+                # Update status sensor di tabel master
+                cur.execute("UPDATE sensor SET status = %s, last_active = %s WHERE id = %s", 
+                           (status_baru, timestamp_terbaru, sensor['id']))
         
         db.commit()
         cur.close()
         db.close()
-        
     except Exception as e:
         print(f"Gagal update otomatis: {e}")
 
-# --- HELPER: FORMAT OUTPUT DETAIL ---
-def tentukan_aksi_detail(kondisi_prediksi):
-    # (Sama seperti sebelumnya, hanya untuk tampilan detail page)
-    kondisi_str = str(kondisi_prediksi)
-    if "Optimal" in kondisi_str or "Baik" in kondisi_str:
-        return {"status_code": "AMAN", "action": "SISTEM MENYALA", "class": "alert-success", "icon": "bi-check-circle-fill", "message": "Kondisi Stabil."}
-    elif "Kritis" in kondisi_str or "Ekstrem" in kondisi_str:
-        return {"status_code": "BAHAYA", "action": "MATIKAN SISTEM", "class": "alert-danger blink-bg", "icon": "bi-x-octagon-fill", "message": "Bahaya terdeteksi!"}
-    else:
-        return {"status_code": "WARNING", "action": "WASPADA", "class": "alert-warning", "icon": "bi-exclamation-triangle-fill", "message": "Periksa parameter."}
+# --- 5. ROUTES ---
 
-
-# --- 3. ROUTE DASHBOARD ---
 @app.route('/')
 def index():
-    # 1. JALANKAN UPDATE OTOMATIS SEBELUM LOAD HALAMAN
-    update_semua_status_sensor()
-
-    # 2. Ambil Data (Sekarang statusnya sudah terupdate AI)
+    update_semua_status_sensor() # Paksa update status via AI sebelum render
     db = get_db_connection()
     cur = db.cursor(dictionary=True)
 
     cur.execute("SELECT * FROM sensor")
     nodes = cur.fetchall()
 
-    # Pagination Logic
+    # Pagination
     per_page = 14 
     page = request.args.get('page', 1, type=int)
     offset = (page - 1) * per_page
@@ -245,204 +206,166 @@ def index():
     total_data = cur.fetchone()['total']
     total_pages = math.ceil(total_data / per_page)
 
-    query_logs = """
-        SELECT sensor.dev_eui, sensor_log.* FROM sensor_log 
+    # Ambil Log Data (SQL Baru)
+    cur.execute("""
+        SELECT sensor.dev_eui, sensor_log.*
+        FROM sensor_log 
         JOIN sensor ON sensor_log.sensor_id = sensor.id 
-        ORDER BY sensor_log.recorded_at DESC 
-        LIMIT %s OFFSET %s
-    """
-    cur.execute(query_logs, (per_page, offset))
+        ORDER BY sensor_log.recorded_at DESC LIMIT %s OFFSET %s
+    """, (per_page, offset))
     logs = cur.fetchall()
 
-    # Chart Data
-    query_chart = "SELECT * FROM sensor_log ORDER BY recorded_at DESC LIMIT 14"
-    cur.execute(query_chart)
-    chart_raw = cur.fetchall()
-    chart_raw = chart_raw[::-1]
+    # Data Grafik
+    cur.execute("""
+        SELECT recorded_at, bat_v, ph_water, nitrogen, phosphorus, 
+               potassium_mg, temp_water, humidity, conductivity, fertility_mg
+        FROM sensor_log ORDER BY recorded_at DESC LIMIT 14
+    """)
+    chart_raw = cur.fetchall()[::-1]
 
     chart_data = {
         'labels': [row['recorded_at'].strftime('%Y-%m-%d %H:%M:%S WIB') for row in chart_raw],
         'bat_v': [row['bat_v'] for row in chart_raw],
         'ph': [row['ph_water'] for row in chart_raw],
-        'do': [row['do'] for row in chart_raw],
+        'nitrogen': [row['nitrogen'] for row in chart_raw],
+        'phosphorus': [row['phosphorus'] for row in chart_raw],
+        'potassium': [row['potassium_mg'] for row in chart_raw],
         'temp_water': [row['temp_water'] for row in chart_raw],
-        'temp_udara': [row['temp_udara'] for row in chart_raw],
-        'humid': [row['humid'] for row in chart_raw],
-        'ec': [row['ec_tds'] for row in chart_raw],
-        'light': [row['light'] for row in chart_raw],
-        'co2': [row['co2_level'] for row in chart_raw]
+        'humidity': [row['humidity'] for row in chart_raw],
+        'conductivity': [row['conductivity'] for row in chart_raw],
+        'fertility': [row['fertility_mg'] for row in chart_raw]
     }
 
     cur.close()
     db.close()
 
     return render_template('dashboard.html', 
-                           nodes=nodes, 
-                           logs=logs, 
-                           chart_data=chart_data,
-                           current_page=page,
-                           total_pages=total_pages)
+                           nodes=nodes, logs=logs, chart_data=chart_data,
+                           current_page=page, total_pages=total_pages)
 
 @app.route('/detail/<int:sensor_id>')
 def detail(sensor_id):
     db = get_db_connection()
     cur = db.cursor(dictionary=True)
-
-    query = """
+    
+    cur.execute("""
         SELECT sensor.name, sensor.status, sensor.last_active, sensor_log.* FROM sensor 
         LEFT JOIN sensor_log ON sensor.id = sensor_log.sensor_id 
         WHERE sensor.id = %s 
         ORDER BY sensor_log.recorded_at DESC LIMIT 1
-    """
-    cur.execute(query, (sensor_id,))
+    """, (sensor_id,))
     data = cur.fetchone()
     cur.close()
     db.close()
 
-    if not data:
-        return "Data sensor tidak ditemukan", 404
+    if not data: return "Data tidak ditemukan", 404
 
-    # AI Prediction untuk Detail Page (Menampilkan teks lengkap)
+    # AI Analysis Result
     ai_result = None
-    if model and data['ph_water'] is not None:
-        try:
-            ec_val = float(data['ec_tds']) if data['ec_tds'] else 0
-            tds_est = ec_val * 500
-            
-            features = pd.DataFrame([{
-                'pH Air': float(data['ph_water']),
-                'EC (mS/cm)': ec_val,
-                'TDS (ppm)': tds_est,
-                'Suhu Air (°C)': float(data['temp_water']),
-                'DO (mg/L)': float(data['do']),
-                'Suhu Udara (°C)': float(data['temp_udara']),
-                'Kelembapan (%)': float(data['humid']),
-                'Intensitas Cahaya (Lux)': float(data['light']),
-                'CO2 (ppm)': float(data['co2_level'])
-            }])
+    if data['ph_water'] is not None:
+        status_db, status_display, message = analyze_sensor_condition(data)
+        
+        # Tentukan Warna Alert UI
+        alert_class = "alert-success"
+        icon = "bi-check-circle-fill"
+        
+        if status_db == 'warning':
+            alert_class = "alert-warning"
+            icon = "bi-exclamation-triangle-fill"
+        elif status_db == 'dead':
+            alert_class = "alert-danger blink-bg"
+            icon = "bi-x-octagon-fill"
 
-            pred_idx = model.predict(features)
-            kondisi_teks = label_encoder.inverse_transform(pred_idx)[0]
-            kontrol = tentukan_aksi_detail(kondisi_teks)
-            
-            ai_result = {'kondisi': kondisi_teks, 'kontrol': kontrol}
-        except Exception:
-            ai_result = {'kondisi': "Error", 'kontrol': tentukan_aksi_detail("Error")}
+        ai_result = {
+            'kondisi': status_display, # Hasil Prediksi PKL (Misal: "Subur", "Kritis")
+            'kontrol': {
+                'action': "MODE SLEEP" if status_db == 'active' else "MODE AKTIF",
+                'message': message,
+                'class': alert_class,
+                'icon': icon
+            }
+        }
 
     return render_template('detail.html', data=data, ai=ai_result)
 
-@app.route('/api/detail/<int:sensor_id>')
-def get_detail_json(sensor_id):
+@app.route('/api/data')
+def get_data():
+    update_semua_status_sensor() # Update via PKL setiap request API
     db = get_db_connection()
     cur = db.cursor(dictionary=True)
+    
+    cur.execute("SELECT id, name, status, dev_eui, last_active FROM sensor")
+    nodes = cur.fetchall()
+    
+    cur.execute("""SELECT recorded_at, bat_v, ph_water, nitrogen, phosphorus, 
+                   potassium_mg, temp_water, humidity, conductivity, fertility_mg
+                   FROM sensor_log ORDER BY recorded_at DESC LIMIT 14""")
+    chart_raw = cur.fetchall()[::-1]
+    
+    chart_data = {
+        'labels': [r['recorded_at'].strftime('%H:%M:%S') for r in chart_raw],
+        'bat_v': [r['bat_v'] for r in chart_raw],
+        'ph': [r['ph_water'] for r in chart_raw],
+        'nitrogen': [r['nitrogen'] for r in chart_raw],
+        'phosphorus': [r['phosphorus'] for r in chart_raw],
+        'potassium': [r['potassium_mg'] for r in chart_raw],
+        'temp_water': [r['temp_water'] for r in chart_raw],
+        'humidity': [r['humidity'] for r in chart_raw],
+        'conductivity': [r['conductivity'] for r in chart_raw],
+        'fertility': [r['fertility_mg'] for r in chart_raw]
+    }
+    
+    cur.execute("""SELECT sensor.dev_eui, sensor_log.* FROM sensor_log 
+                   JOIN sensor ON sensor_log.sensor_id = sensor.id 
+                   ORDER BY sensor_log.recorded_at DESC LIMIT 14""")
+    logs = cur.fetchall()
+    for l in logs:
+        l['recorded_at'] = l['recorded_at'].strftime('%H:%M:%S')
 
-    query = """
+    cur.close()
+    db.close()
+    return jsonify({'nodes': nodes, 'chart_data': chart_data, 'logs': logs})
+
+@app.route('/api/detail/<int:sensor_id>')
+def get_detail_json(sensor_id):
+    # Route ini sama dengan detail, tapi return JSON untuk AJAX
+    db = get_db_connection()
+    cur = db.cursor(dictionary=True)
+    cur.execute("""
         SELECT sensor.name, sensor.status, sensor.last_active, sensor_log.* FROM sensor 
         LEFT JOIN sensor_log ON sensor.id = sensor_log.sensor_id 
         WHERE sensor.id = %s 
         ORDER BY sensor_log.recorded_at DESC LIMIT 1
-    """
-    cur.execute(query, (sensor_id,))
+    """, (sensor_id,))
     data = cur.fetchone()
     cur.close()
     db.close()
 
-    if not data:
-        return jsonify({'error': 'Not found'}), 404
+    if not data: return jsonify({'error': 'Not found'}), 404
     
-    # Format Tanggal agar bisa dibaca JS
-    if data['recorded_at']:
-        data['recorded_at'] = data['recorded_at'].strftime('%Y-%m-%d %H:%M:%S WIB')
-    if data['last_active']:
-        data['last_active'] = data['last_active'].strftime('%Y-%m-%d %H:%M:%S WIB')
+    if data['recorded_at']: data['recorded_at'] = data['recorded_at'].strftime('%Y-%m-%d %H:%M:%S WIB')
+    if data['last_active']: data['last_active'] = data['last_active'].strftime('%Y-%m-%d %H:%M:%S WIB')
 
-    # AI Analysis Realtime
     ai_result = None
-    if model and data['ph_water'] is not None:
-        try:
-            ec_val = float(data['ec_tds']) if data['ec_tds'] else 0
-            tds_est = ec_val * 500
-            features = pd.DataFrame([{
-                'pH Air': float(data['ph_water']),
-                'EC (mS/cm)': ec_val,
-                'TDS (ppm)': tds_est,
-                'Suhu Air (°C)': float(data['temp_water']),
-                'DO (mg/L)': float(data['do']),
-                'Suhu Udara (°C)': float(data['temp_udara']),
-                'Kelembapan (%)': float(data['humid']),
-                'Intensitas Cahaya (Lux)': float(data['light']),
-                'CO2 (ppm)': float(data['co2_level'])
-            }])
-            pred_idx = model.predict(features)
-            kondisi_teks = str(label_encoder.inverse_transform(pred_idx)[0])
-            kontrol = tentukan_aksi_detail(kondisi_teks)
-            ai_result = {'kondisi': kondisi_teks, 'kontrol': kontrol}
-        except Exception:
-             ai_result = {'kondisi': "Error", 'kontrol': tentukan_aksi_detail("Error")}
+    if data['ph_water'] is not None:
+        status_db, status_display, message = analyze_sensor_condition(data)
+        
+        alert_class = "alert-success"
+        if status_db == 'warning': alert_class = "alert-warning"
+        elif status_db == 'dead': alert_class = "alert-danger blink-bg"
+        icon = "bi-check-circle-fill" if status_db == 'active' else "bi-exclamation-triangle-fill"
+
+        ai_result = {
+            'kondisi': status_display,
+            'kontrol': {
+                'action': "MODE SLEEP" if status_db == 'active' else "MODE AKTIF",
+                'message': message,
+                'class': alert_class,
+                'icon': icon
+            }
+        }
 
     return jsonify({'data': data, 'ai': ai_result})
-
-@app.route('/api/data')
-def get_realtime_data():
-    # 1. Jalankan Logika AI Update Status
-    update_semua_status_sensor()
-
-    db = get_db_connection()
-    cur = db.cursor(dictionary=True)
-
-    # 2. Ambil Data Node Terbaru (Untuk Status Warna)
-    cur.execute("SELECT * FROM sensor")
-    nodes = cur.fetchall()
-
-    # 3. Ambil Data Grafik Terbaru
-    query_chart = "SELECT * FROM sensor_log ORDER BY recorded_at DESC LIMIT 15"
-    cur.execute(query_chart)
-    chart_raw = cur.fetchall()
-    chart_raw = chart_raw[::-1] 
-
-    # Format Data Grafik
-    chart_data = {
-        'labels': [row['recorded_at'].strftime('%Y-%m-%d %H:%M:%S WIB') for row in chart_raw],
-        'bat_v': [row['bat_v'] for row in chart_raw],
-        'ph': [row['ph_water'] for row in chart_raw],
-        'do': [row['do'] for row in chart_raw],
-        'temp_water': [row['temp_water'] for row in chart_raw],
-        'temp_udara': [row['temp_udara'] for row in chart_raw],
-        'humid': [row['humid'] for row in chart_raw],
-        'ec': [row['ec_tds'] for row in chart_raw],
-        'light': [row['light'] for row in chart_raw],
-        'co2': [row['co2_level'] for row in chart_raw]
-    }
-
-    # 4. AMBIL DATA LOG TABEL (BARU)
-    # Kita ambil 14 data terbaru agar tabel selalu fresh
-    query_logs = """
-        SELECT sensor.dev_eui, sensor_log.* FROM sensor_log 
-        JOIN sensor ON sensor_log.sensor_id = sensor.id 
-        ORDER BY sensor_log.recorded_at DESC 
-        LIMIT 14
-    """
-    cur.execute(query_logs)
-    logs_raw = cur.fetchall()
-    
-    # Format tanggal log menjadi string agar tidak error saat di-JSON-kan
-    logs_data = []
-    for log in logs_raw:
-        # Copy dictionary agar tidak mengubah data asli cursor
-        log_item = log.copy()
-        if log_item['recorded_at']:
-            log_item['recorded_at'] = log_item['recorded_at'].strftime('%Y-%m-%d %H:%M:%S')
-        logs_data.append(log_item)
-
-    cur.close()
-    db.close()
-
-    # Kirim Semua sebagai JSON
-    return jsonify({
-        'nodes': nodes,
-        'chart_data': chart_data,
-        'logs': logs_data  # Data tabel dikirim disini
-    })
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=True)
