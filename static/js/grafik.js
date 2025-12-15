@@ -72,8 +72,8 @@ document.addEventListener("DOMContentLoaded", function () {
                         unit: ' mg/L'
                     },
                     {
-                        label: 'Fertility',
-                        data: chartData.fertility || [],
+                        label: 'Salinity',
+                        data: chartData.Salinity || [],
                         borderColor: '#fd7e14', backgroundColor: '#fd7e14',
                         yAxisID: 'y-axis-high', // Sumbu Kanan 2
                         borderWidth: 1.5, pointRadius: 1, tension: 0.3,
@@ -140,7 +140,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         title: { display: true, text: 'Suhu / Hum / P', color: '#dc3545', font: {weight: 'bold', size: 10} }
                     },
 
-                    // SUMBU 3: KANAN LUAR (Skala Besar 100-250) - N, K, Fertility
+                    // SUMBU 3: KANAN LUAR (Skala Besar 100-250) - N, K, Salinity
                     'y-axis-high': {
                         type: 'linear', display: true, position: 'right',
                         suggestedMin: 50, suggestedMax: 200,
@@ -171,7 +171,7 @@ document.addEventListener("DOMContentLoaded", function () {
                     
                     myChart.data.datasets[6].data = d.nitrogen;      // N
                     myChart.data.datasets[7].data = d.potassium;     // K
-                    myChart.data.datasets[8].data = d.fertility;     // Fert
+                    myChart.data.datasets[8].data = d.Salinity;     // Fert
 
                     myChart.update();
                 }
@@ -193,7 +193,7 @@ document.addEventListener("DOMContentLoaded", function () {
                                     <td>${log.temp_water}</td>
                                     <td>${log.humidity}</td>
                                     <td>${log.conductivity}</td>
-                                    <td>${log.fertility_mg}</td>
+                                    <td>${log.salinity}</td>
                                     <td>${log.recorded_at}</td>
                                 </tr>`;
                             tbody.innerHTML += row;

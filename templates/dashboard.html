@@ -65,7 +65,7 @@
                         </div>
 
                         <a href="{{ url_for('detail', sensor_id=node.id) }}" class="btn btn-outline-dark w-100 btn-sm">
-                            Lihat Detail & AI
+                            Lihat Detail
                         </a>
                     </div>
                 </div>
@@ -103,7 +103,7 @@
                                     <th>Suhu Air</th>
                                     <th>Kelembapan</th>
                                     <th>Conductivity</th>
-                                    <th>Fertility</th>
+                                    <th>Salinity</th>
                                     <th>Timestamp</th>
                                 </tr>
                             </thead>
@@ -119,7 +119,7 @@
                                     <td>{{ log.temp_water }} °C</td>
                                     <td>{{ log.humidity }} %</td>
                                     <td>{{ log.conductivity }} uS/cm</td>
-                                    <td>{{ log.fertility_mg }} mg/L</td>
+                                    <td>{{ log.salinity }} mg/L</td>
                                     <td>{{ log.recorded_at }} WIB</td>
                                 </tr>
                                 {% else %}
