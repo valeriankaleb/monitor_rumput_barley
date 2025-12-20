@@ -21,9 +21,9 @@ app = Flask(__name__)
 # --- A. Konfigurasi Database ---
 # Ubah host jika menggunakan 'localhost' jika jalan manual (tanpa Docker), gunakan 'db' jika pakai Docker
 db_config = {
-    'host': 'localhost', 
+    'host': 'db', 
     'user': 'root',
-    'password': '',     # Sesuaikan password XAMPP (biasanya kosong)
+    'password': '14smartfarming14',     # Sesuaikan password XAMPP (biasanya kosong)
     'database': 'smart_farming_db'
 }
 
@@ -383,68 +383,69 @@ def get_latest_sensor_data(dev_eui):
 
 @app.route('/api/data')
 def get_dashboard_data():
-    """
-    API ini dipanggil oleh grafik.js di halaman Dashboard.
-    Mengambil Log History & Status Node.
-    """
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         
-        # 1. Ambil 20 Log Terakhir
         query = """
             SELECT 
-                sensor.dev_eui, sensor_log.*,
-                DATE_FORMAT(sensor_log.recorded_at, '%%Y-%%m-%%d %%H:%%i:%%s') as recorded_at_str
+                sensor.dev_eui, 
+                sensor_log.bat_v, 
+                sensor_log.ph_water,      
+                sensor_log.nitrogen,      
+                sensor_log.phosphorus,    
+                sensor_log.potassium_mg,  
+                sensor_log.temp_water,    
+                sensor_log.humidity,      
+                sensor_log.conductivity,  
+                sensor_log.salinity,
+                DATE_FORMAT(sensor_log.recorded_at, '%H:%i:%s') as time_str
             FROM sensor_log 
             JOIN sensor ON sensor_log.sensor_id = sensor.id 
-            ORDER BY sensor_log.recorded_at DESC LIMIT 20
+            ORDER BY sensor_log.recorded_at DESC LIMIT 14
         """
         cursor.execute(query)
         logs = cursor.fetchall()
         
-        # 2. Ambil Status Node Terbaru (Hijau/Merah)
+        # 2. Ambil Status Node (Untuk Kotak Warna-warni)
         cursor.execute("SELECT id, name, status, dev_eui, last_active FROM sensor")
         nodes = cursor.fetchall()
         
-        # Format last_active
-        for n in nodes:
-            if n['last_active']:
-                n['last_active'] = n['last_active'].strftime('%Y-%m-%d %H:%M:%S')
+        cursor.close()
+        conn.close()
 
-        # 3. Format Data untuk Chart.js
-        logs_reversed = logs[::-1]
+        # 3. Format Data untuk Grafik (Balik urutan agar time berjalan ke kanan)
+        logs_reversed = logs[::-1] 
+        
         chart_data = {
-            "labels": [row['recorded_at_str'] for row in logs_reversed],
+            "labels": [row['time_str'] for row in logs_reversed],
+            "bat_v": [row['bat_v'] for row in logs_reversed],
             "ph": [row['ph_water'] for row in logs_reversed],
-            "conductivity": [row['conductivity'] for row in logs_reversed],
+            "nitrogen": [row['nitrogen'] for row in logs_reversed],      
+            "phosphorus": [row['phosphorus'] for row in logs_reversed],  
+            "potassium": [row['potassium_mg'] for row in logs_reversed], 
             "temp_water": [row['temp_water'] for row in logs_reversed],
             "humidity": [row['humidity'] for row in logs_reversed],
-            "nitrogen": [row['nitrogen'] for row in logs_reversed],
-            "phosphorus": [row['phosphorus'] for row in logs_reversed],
-            "potassium": [row['potassium_mg'] for row in logs_reversed],
-            "Salinity": [row['salinity'] for row in logs_reversed],
-            "bat_v": [row['bat_v'] for row in logs_reversed] 
+            "conductivity": [row['conductivity'] for row in logs_reversed],
+            "salinity": [row['salinity'] for row in logs_reversed]  
         }
 
-        # Mapping ulang logs untuk tabel agar key-nya sesuai harapan JS
-        logs_response = []
-        for l in logs:
-            l['recorded_at'] = l['recorded_at_str'] # Ganti object datetime jadi string
-            logs_response.append(l)
+        # Format Nodes untuk JSON
+        nodes_response = []
+        for n in nodes:
+            nodes_response.append({
+                "id": n['id'],
+                "status": n['status']
+            })
 
         return jsonify({
-            "logs": logs_response,
             "chart_data": chart_data,
-            "nodes": nodes
+            "nodes": nodes_response
         })
-        
+
     except Exception as e:
-        print(f"Error Dashboard API: {e}")
+        print("Error Dashboard API:", e)
         return jsonify({"error": str(e)}), 500
-    finally:
-        if 'cursor' in locals() and cursor: cursor.close()
-        if 'conn' in locals() and conn: conn.close()
 
 if __name__ == '__main__':
     # Menjalankan di host 0.0.0.0 agar bisa diakses LAN/WiFi

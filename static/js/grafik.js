@@ -73,7 +73,7 @@ document.addEventListener("DOMContentLoaded", function () {
                     },
                     {
                         label: 'Salinity',
-                        data: chartData.Salinity || [],
+                        data: chartData.salinity || [],
                         borderColor: '#fd7e14', backgroundColor: '#fd7e14',
                         yAxisID: 'y-axis-high', // Sumbu Kanan 2
                         borderWidth: 1.5, pointRadius: 1, tension: 0.3,
@@ -140,7 +140,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         title: { display: true, text: 'Suhu / Hum / P', color: '#dc3545', font: {weight: 'bold', size: 10} }
                     },
 
-                    // SUMBU 3: KANAN LUAR (Skala Besar 100-250) - N, K, Salinity
+                    // SUMBU 3: KANAN LUAR (Skala Besar 100-250) - N, K, Fertility
                     'y-axis-high': {
                         type: 'linear', display: true, position: 'right',
                         suggestedMin: 50, suggestedMax: 200,
@@ -171,7 +171,7 @@ document.addEventListener("DOMContentLoaded", function () {
                     
                     myChart.data.datasets[6].data = d.nitrogen;      // N
                     myChart.data.datasets[7].data = d.potassium;     // K
-                    myChart.data.datasets[8].data = d.Salinity;     // Fert
+                    myChart.data.datasets[8].data = d.salinity;     // Fert
 
                     myChart.update();
                 }
