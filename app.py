@@ -23,7 +23,7 @@ app = Flask(__name__)
 db_config = {
     'host': 'db', 
     'user': 'root',
-    'password': '14smartfarming14',     # Sesuaikan password XAMPP (biasanya kosong)
+    'password': '14smartfarming14',     # Kosongkan jika menggunakan XAMPP, Masukkan 14smartfarming14 jika menggunakan Docker
     'database': 'smart_farming_db'
 }
 
@@ -363,23 +363,24 @@ def get_latest_sensor_data(dev_eui):
     # 1. Cek Data di RAM (Paling Fresh)
     data = current_sensor_data.get(dev_eui)
     
-    if data:
-        # Mapping nama key agar sesuai dengan yang diharapkan custom.js
-        # (custom.js mengharapkan: ph, ec, temp, moist, n, p, k, salinity)
-        response_data = {
-            "ph": data.get('ph_water'),
-            "ec": data.get('conductivity'),
-            "temp": data.get('temp_water'),
-            "moist": data.get('humidity'),
-            "n": data.get('nitrogen'),
-            "p": data.get('phosphorus'),
-            "k": data.get('potassium_mg'),
-            "salinity": data.get('salinity'),
-            "timestamp": data.get('timestamp')
-        }
-        return jsonify(response_data)
-    else:
-        return jsonify({"error": "No live data", "dev_eui": "--"}), 404
+    if not data:
+        # Jika RAM kosong (misal setelah restart server), ambil dari DB
+        db = get_db_connection()
+        cur = db.cursor(dictionary=True)
+        cur.execute("""
+            SELECT ph_water as ph, conductivity as ec, temp_water as temp_water, 
+                   humidity as humidity, nitrogen as n, phosphorus as p, 
+                   potassium_mg as k, salinity 
+            FROM sensor_log 
+            JOIN sensor ON sensor_log.sensor_id = sensor.id
+            WHERE sensor.dev_eui = %s 
+            ORDER BY recorded_at DESC LIMIT 1
+        """, (dev_eui,))
+        data = cur.fetchone()
+        cur.close()
+        db.close()
+    
+    return jsonify(data) if data else (jsonify({"error": "No data"}), 404)
 
 @app.route('/api/data')
 def get_dashboard_data():
